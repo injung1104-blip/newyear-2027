@@ -4,7 +4,7 @@
 'use strict';
 
 var CACHE_PREFIX = 'newyear-2027-';
-var CACHE_VERSION = 'v1';
+var CACHE_VERSION = 'v2';
 var CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 /* 배포 폴더 기준 상대 경로 — index·manifest·배경·복주머니·아이콘 전부 */
@@ -15,6 +15,7 @@ var PRECACHE_URLS = [
   './bg.jpg',
   './gift_box.png',
   './gift_open.png',
+  './bgm.mp3',
   './icon-192.png',
   './icon-512.png',
   './maskable-192.png',

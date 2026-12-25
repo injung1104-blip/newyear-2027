@@ -19,8 +19,9 @@
    (gift_box.png closed / gift_open.png open — original illustrations cut out
    with clean alpha; halo, rays, beam and glow live in CSS).
    Tap the pouch → it trembles, gold gathers → it blooms open in a fountain of
-   golden stars & fireworks → a warm hanji 새해 덕담 card rises with a gayageum-
-   like pentatonic melody (all original, Web Audio).
+   golden stars & fireworks → a warm hanji 새해 덕담 card rises with
+   "2027 정미년의 새벽" BGM (bgm.mp3 — Suno track made by the user, plays locally
+   through <audio>, no external requests).
    Palette: night indigo #0b1020 #141c36, rose silk #f3a6ab #e2757f,
    cream #fff7e8, gold #ffd98a, seal red #c9414b.
    Type: Hahmlet (serif, for the hanji card), Jua (friendly UI), Pretendard
@@ -910,6 +911,9 @@ body.opened .hint-pos{ display:none; }
 
 <canvas id="fx" aria-hidden="true"></canvas>
 
+<!-- 2027 정미년의 새벽 — Suno BGM (로컬 파일, 외부 요청 없음) -->
+<audio id="bgm" src="bgm.mp3" loop preload="auto" playsinline aria-hidden="true"></audio>
+
 <script>
 (function(){
   'use strict';
@@ -1073,7 +1077,6 @@ body.opened .hint-pos{ display:none; }
       b.addEventListener('click', function(){
         sheetMsg.value = p.text; state.msg = p.text; persist(K.msg, state.msg);
         syncSheetFromState(); renderCard(); countChars(); markChips();
-        if(state.sound){ ensureAudio(); chime([86, 90], 0.07); }
       });
       chipsEl.appendChild(b);
     });
@@ -1098,7 +1101,6 @@ body.opened .hint-pos{ display:none; }
     void sheet.offsetWidth;
     sheetDim.classList.add('show'); sheet.classList.add('show');
     setTimeout(function(){ try{ sheet.scrollTop = 0; }catch(e){} }, 30);
-    if(state.sound){ ensureAudio(); chime([81, 86], 0.07); }
   }
   function closeSheet(){
     sheetDim.classList.remove('show'); sheet.classList.remove('show');
@@ -1183,185 +1185,81 @@ body.opened .hint-pos{ display:none; }
   });
   buildChips();
 
-  /* ────────── sound: an original pentatonic new-year melody (Web Audio) ────────── */
-  var AudioCtor = window.AudioContext || window.webkitAudioContext;
-  var audioCtx = null, master = null, musicPlaying = false, musicTimer = null, musicIdx = 0, musicNext = 0;
-  var BEAT = 0.5;
-  /* an original 12-bar melody in D major pentatonic (D E F# A B) — MIDI note, beats; 0 = rest */
-  var MELODY = [
-    [69,1],[71,1],[74,1],
-    [76,2],[74,1],
-    [71,1],[69,1],[71,1],
-    [69,2],[0,1],
-    [74,1],[76,1],[78,1],
-    [81,2],[78,1],
-    [76,1],[74,1],[76,1],
-    [74,2],[0,1],
-    [78,1],[81,1],[83,1],
-    [81,1],[83,1],[81,1],
-    [78,1],[76,1],[74,1],
-    [74,3]
-  ];
-  var BASS = [45, 45, 47, 45, 50, 50, 47, 45, 47, 50, 45, 50];
-  var BAR_AT = (function(){
-    var m = new Map(), beat = 0, bar = 0;
-    for(var i = 0; i < MELODY.length; i++){
-      if(beat % 3 === 0){ m.set(i, bar); bar++; }
-      beat += MELODY[i][1];
-    }
-    return m;
-  })();
+  /* ────────── sound: "2027 정미년의 새벽" — Suno BGM (bgm.mp3, local file) ────────── */
+  /* <audio id="bgm" loop preload="auto"> 하나로 재생한다. 외부 요청 없음.
+     · 복주머니를 여는 탭(사용자 제스처) 순간 play() → volume 0 → 0.65 로 1.2초 페이드인
+     · 닫거나 [음악 끄기] → 0.25~0.35초 페이드아웃 뒤 pause (닫을 땐 처음으로 되감기)
+     · 상단 🔊 버튼과 카드 안 🎵 버튼은 같은 toggleSound() → 같은 <audio> 상태를 본다 */
+  var bgm = $('bgm');
+  var BGM_VOL = 0.65, BGM_FADE_IN = 1200, bgmFadeRaf = null, bgmBroken = !bgm || typeof bgm.play !== 'function';
 
-  function midiToFreq(m){ return 440 * Math.pow(2, (m - 69) / 12); }
-  function ensureAudio(){
-    if(!AudioCtor) return null;
-    if(!audioCtx){
-      audioCtx = new AudioCtor();
-      master = audioCtx.createGain();
-      master.gain.value = 0.0001;
-      master.connect(audioCtx.destination);
+  function bgmSetVolume(v){
+    if(bgmBroken) return;
+    try{ bgm.volume = Math.max(0, Math.min(1, v)); }catch(e){}
+  }
+  function bgmNow(){ return (window.performance && performance.now) ? performance.now() : Date.now(); }
+  function bgmStopFade(){
+    if(bgmFadeRaf !== null){ cancelAnimationFrame(bgmFadeRaf); bgmFadeRaf = null; }
+  }
+  function bgmFadeTo(to, ms, done){
+    bgmStopFade();
+    if(bgmBroken) return;
+    var from = bgm.volume;
+    if(!(ms > 0)){ bgmSetVolume(to); if(done) done(); return; }
+    var t0 = bgmNow();
+    (function step(){
+      var k = Math.min(1, (bgmNow() - t0) / ms);
+      var e = k * k * (3 - 2 * k);                     /* smoothstep — 부드럽게 시작하고 부드럽게 멈춤 */
+      bgmSetVolume(from + (to - from) * e);
+      if(k < 1){ bgmFadeRaf = requestAnimationFrame(step); }
+      else { bgmFadeRaf = null; if(done) done(); }
+    })();
+  }
+  function bgmPlaying(){ return !bgmBroken && !bgm.paused && !bgm.ended; }
+
+  function startBgm(){
+    if(bgmBroken || !state.sound) return;
+    if(bgmPlaying()){                                   /* 이미 재생 중이면 볼륨만 끌어올린다 */
+      if(bgm.volume < BGM_VOL - 0.005) bgmFadeTo(BGM_VOL, 500);
+      return;
     }
-    if(audioCtx.state === 'suspended'){ try{ audioCtx.resume(); }catch(e){} }
-    return audioCtx;
+    bgmStopFade();
+    bgmSetVolume(0.0001);
+    var p = null;
+    try{ p = bgm.play(); }catch(e){ p = null; }
+    if(p && typeof p.then === 'function'){
+      p.then(function(){ bgmFadeTo(BGM_VOL, BGM_FADE_IN); }, function(){ /* 재생이 막히면 조용히 둔다 (다음 탭에서 다시 시도) */ });
+    } else {
+      bgmFadeTo(BGM_VOL, BGM_FADE_IN);
+    }
+  }
+  function pauseBgm(fade, rewind){
+    if(bgmBroken) return;
+    var ms = Math.max(0, (fade == null ? 0.35 : fade) * 1000);
+    if(bgm.paused && !bgm.ended){
+      bgmStopFade();
+      if(rewind){ try{ bgm.currentTime = 0; }catch(e){} }
+      bgmSetVolume(BGM_VOL);
+      return;
+    }
+    bgmFadeTo(0, ms, function(){
+      try{ bgm.pause(); }catch(e){}
+      if(rewind){ try{ bgm.currentTime = 0; }catch(e){} }
+      bgmSetVolume(BGM_VOL);                            /* 다음 재생은 0에서 다시 페이드인 */
+    });
+  }
+  if(bgm){
+    bgm.addEventListener('error', function(){ bgmBroken = true; updateSoundUI(); });
+    bgmSetVolume(BGM_VOL);
   }
 
-  /* 오르골 벨 */
-  function bell(freq, when, dur, vol){
-    if(!audioCtx || !master) return;
-    var t0 = audioCtx.currentTime;
-    var t = Math.max(when == null ? t0 : when, t0);
-    dur = dur || 1.1; vol = vol == null ? 0.15 : vol;
-    var env = audioCtx.createGain();
-    env.gain.setValueAtTime(0.0001, t);
-    env.gain.linearRampToValueAtTime(vol, t + 0.012);
-    env.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    env.connect(master);
-    var parts = [[1, 1], [2.0, 0.28], [3.01, 0.08], [4.15, 0.035]];
-    for(var i = 0; i < parts.length; i++){
-      var o = audioCtx.createOscillator();
-      o.type = 'sine';
-      o.frequency.setValueAtTime(freq * parts[i][0], t);
-      var g = audioCtx.createGain();
-      g.gain.value = parts[i][1];
-      o.connect(g); g.connect(env);
-      o.start(t); o.stop(t + dur + 0.05);
-    }
-    setTimeout(function(){ try{ env.disconnect(); }catch(e){} }, Math.max(0, (t - t0) + dur + 0.3) * 1000);
-  }
-
-  /* 가야금풍 뜯는 소리 (Karplus-Strong 줄 뜯기) — 노트마다 한 번 만들어 캐시 */
-  var pluckCache = {};
-  function pluckBuffer(midi){
-    if(pluckCache[midi]) return pluckCache[midi];
-    var sr = audioCtx.sampleRate, freq = midiToFreq(midi);
-    var N = Math.max(2, Math.round(sr / freq));
-    var dur = Math.min(2.6, 1.1 + 900 / freq);
-    var len = Math.floor(sr * dur);
-    var buf = audioCtx.createBuffer(1, len, sr);
-    var d = buf.getChannelData(0);
-    var line = new Float32Array(N);
-    var prev = 0, seed = 1;
-    for(var i = 0; i < N; i++){
-      seed = (seed * 16807) % 2147483647;
-      var n = (seed / 2147483647) * 2 - 1;
-      prev = prev * 0.35 + n * 0.65;   /* soften the noise burst */
-      line[i] = prev * 0.9;
-    }
-    /* tiny fade-in to avoid a click */
-    for(var k = 0; k < 24 && k < N; k++) line[k] *= k / 24;
-    var idx = 0, lpv = 0, decay = 0.9955;
-    for(var s = 0; s < len; s++){
-      var cur = line[idx];
-      var nxt = line[(idx + 1) % N];
-      var y = cur * 0.5 + lpv * 0.5;
-      lpv = y;
-      d[s] = cur;
-      line[idx] = decay * 0.5 * (cur + nxt);
-      idx = (idx + 1) % N;
-    }
-    /* overall envelope */
-    var atk = Math.floor(sr * 0.004), rel = Math.floor(sr * 0.25);
-    for(var a = 0; a < atk; a++) d[a] *= a / atk;
-    for(var r = 0; r < rel; r++) d[len - 1 - r] *= r / rel;
-    pluckCache[midi] = buf;
-    return buf;
-  }
-  function pluck(midi, when, vol){
-    if(!audioCtx || !master) return;
-    var t0 = audioCtx.currentTime;
-    var t = Math.max(when == null ? t0 : when, t0 + 0.001);
-    var src = audioCtx.createBufferSource();
-    src.buffer = pluckBuffer(midi);
-    var g = audioCtx.createGain();
-    g.gain.value = vol == null ? 0.34 : vol;
-    var lp = audioCtx.createBiquadFilter();
-    lp.type = 'lowpass'; lp.frequency.value = 5200;
-    src.connect(lp); lp.connect(g); g.connect(master);
-    src.start(t);
-  }
-  function chime(midiNotes, gap){
-    var ctx = ensureAudio(); if(!ctx) return;
-    var t = ctx.currentTime + 0.02;
-    for(var i = 0; i < midiNotes.length; i++){
-      bell(midiToFreq(midiNotes[i]), t + i * (gap || 0.07), 1.25, 0.16);
-    }
-  }
-  function gliss(){
-    var ctx = ensureAudio(); if(!ctx) return;
-    var t = ctx.currentTime + 0.02;
-    var scale = [62, 64, 66, 69, 71, 74, 76, 78, 81, 83, 86];
-    for(var i = 0; i < scale.length; i++) pluck(scale[i], t + i * 0.045, 0.3);
-    var top = [74, 78, 81, 86, 90];
-    for(var j = 0; j < top.length; j++) bell(midiToFreq(top[j]), t + 0.1 + j * 0.075, 1.3, 0.13);
-  }
-  function scheduleMusic(){
-    if(!musicPlaying || !audioCtx) return;
-    while(musicNext < audioCtx.currentTime + 0.8){
-      var note = MELODY[musicIdx];
-      var dur = note[1] * BEAT;
-      if(note[0]){
-        pluck(note[0], musicNext, 0.33);
-        bell(midiToFreq(note[0] + 12), musicNext + 0.01, Math.max(0.7, dur * 1.6), 0.045);
-      }
-      if(BAR_AT.has(musicIdx)){
-        var bar = BAR_AT.get(musicIdx);
-        pluck(BASS[bar], musicNext, 0.3);
-        if(bar % 2 === 0) bell(midiToFreq(98), musicNext + 0.02, 1.4, 0.02);
-      }
-      musicNext += dur;
-      musicIdx = (musicIdx + 1) % MELODY.length;
-    }
-  }
-  function startMusic(){
-    if(musicPlaying || !state.sound) return;
-    var ctx = ensureAudio(); if(!ctx) return;
-    musicPlaying = true;
-    var t = ctx.currentTime;
-    master.gain.cancelScheduledValues(t);
-    master.gain.setValueAtTime(Math.max(master.gain.value, 0.0001), t);
-    master.gain.exponentialRampToValueAtTime(0.9, t + 0.5);
-    musicIdx = 0; musicNext = t + 0.1;
-    clearInterval(musicTimer);
-    musicTimer = setInterval(scheduleMusic, 180);
-    scheduleMusic();
-  }
-  function stopMusic(fade){
-    if(!musicPlaying) return;
-    musicPlaying = false;
-    clearInterval(musicTimer); musicTimer = null;
-    if(audioCtx && master){
-      var t = audioCtx.currentTime;
-      master.gain.cancelScheduledValues(t);
-      master.gain.setValueAtTime(Math.max(master.gain.value, 0.0001), t);
-      master.gain.exponentialRampToValueAtTime(0.0001, t + (fade || 0.4));
-    }
-  }
   function updateSoundUI(){
-    if(!AudioCtor){
+    if(bgmBroken){
       soundBtn.disabled = true; soundBtn.textContent = '🔇 소리 없음'; soundBtn.setAttribute('aria-pressed', 'false');
       cardSoundBtn.disabled = true; cardSoundBtn.textContent = '🎵 소리 없음';
       return;
     }
+    soundBtn.disabled = false; cardSoundBtn.disabled = false;
     soundBtn.textContent = state.sound ? '🔊 소리 켜짐' : '🔇 소리 꺼짐';
     soundBtn.setAttribute('aria-pressed', String(state.sound));
     soundBtn.setAttribute('aria-label', state.sound ? '소리 끄기' : '소리 켜기');
@@ -1373,10 +1271,9 @@ body.opened .hint-pos{ display:none; }
     save(K.sound, state.sound ? 'on' : 'off');
     updateSoundUI();
     if(state.sound){
-      ensureAudio();
-      if(isOpen) startMusic(); else chime([81, 86], 0.07);
+      if(isOpen) startBgm();                            /* 열린 카드에서만 BGM 재생 */
     } else {
-      stopMusic(0.25);
+      pauseBgm(0.25, false);                            /* 끄면 멈춘 자리 기억 */
     }
   }
   soundBtn.addEventListener('click', toggleSound);
@@ -1780,6 +1677,7 @@ body.opened .hint-pos{ display:none; }
     clearTimeout(closeTimer);
     document.body.classList.remove('closing');
     window.scrollTo(0, 0);
+    if(state.sound) startBgm();                         /* 사용자 탭(제스처) 순간 바로 재생 → 1.2초 페이드인 */
 
     var r = giftBtn.getBoundingClientRect();
     var ox = r.left + r.width / 2, oy = r.top + r.height * 0.36;
@@ -1793,11 +1691,9 @@ body.opened .hint-pos{ display:none; }
       giftBtn.classList.add('is-open');
       document.body.classList.add('p-reveal');
       spawnConfetti(ox, oy);
-      if(state.sound){ ensureAudio(); gliss(); }
       later(function(){
         document.body.classList.add('p-rise');
         showCard();
-        if(state.sound) startMusic();
         later(function(){
           document.body.classList.add('p-ambient');
           if(isOpen) cardEl.focus({ preventScroll: true });
@@ -1810,7 +1706,6 @@ body.opened .hint-pos{ display:none; }
     document.body.classList.add('cam-push', 'p-anticipate');
     giftBtn.classList.add('anticipate');
     spawnGather(ox, oy, 28);
-    if(state.sound) ensureAudio();
 
     later(function(){ /* 340ms · reveal: golden bloom flash, pouch blooms open, rays & beam, fireworks */
       if(!isOpen) return;
@@ -1823,14 +1718,12 @@ body.opened .hint-pos{ display:none; }
       later(function(){ if(isOpen) spawnFirework(ox + r.width * 0.28, oy - r.height * 0.52, 1.0); }, 130);
       later(function(){ if(isOpen) spawnFirework(ox, oy - r.height * 0.62, 1.15); }, 230);
       later(function(){ if(isOpen) spawnSparkles(ox, oy - 14, 26); }, 60);
-      if(state.sound){ ensureAudio(); gliss(); }
     }, 340);
 
-    later(function(){ /* 700ms · rise: the hanji card floats up while the melody starts */
+    later(function(){ /* 700ms · rise: the hanji card floats up while the BGM plays on */
       if(!isOpen) return;
       document.body.classList.add('p-rise');
       showCard();
-      if(state.sound){ ensureAudio(); startMusic(); }
       spawnSparkles(ox, oy - 40, 18);
     }, 700);
 
@@ -1844,7 +1737,7 @@ body.opened .hint-pos{ display:none; }
     if(!isOpen) return;
     isOpen = false;
     clearOpenTimers();
-    stopMusic(0.35);
+    pauseBgm(0.35, true);                               /* 페이드아웃 후 멈추고 처음으로 되감기 */
     document.body.classList.remove('opened', 'cam-push', 'p-anticipate', 'p-reveal', 'p-rise', 'p-ambient', 'closing');
     void document.body.offsetWidth;
     document.body.classList.add('closing');
@@ -1879,8 +1772,8 @@ body.opened .hint-pos{ display:none; }
   }, 3500);
 
   document.addEventListener('visibilitychange', function(){
-    if(document.hidden){ if(musicPlaying) stopMusic(0.1); }
-    else if(isOpen && state.sound && !musicPlaying){ startMusic(); }
+    if(document.hidden){ if(bgmPlaying()) pauseBgm(0.1, false); }
+    else if(isOpen && state.sound && !bgmPlaying()) startBgm();
   });
 
   window.addEventListener('resize', resizeAll);
