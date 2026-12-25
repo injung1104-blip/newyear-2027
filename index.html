@@ -1165,11 +1165,21 @@ body.opened .hint-pos{ display:none; }
       else { showCopyFallback(); toast(COPY_FAIL, 4200); }
     });
   });
+  /* 문자 앱이 열리지 않는 환경(인앱 화면 등)에서는 잠시 뒤 보낼 내용을 직접 복사할 수 있게 보여 준다 */
+  var smsLeft = false, smsTimer = null;
   btnSms.addEventListener('click', function(){
     btnSms.setAttribute('href', smsHref(buildSmsBody()));
-    if(btnSms.getAttribute('href').length > 1900){
-      toast('인사가 길어 문자 앱에서 잘릴 수 있어요. [📋 링크+덕담 복사]도 함께 이용해 보세요', 3200);
-    }
+    smsLeft = false;
+    clearTimeout(smsTimer);
+    smsTimer = setTimeout(function(){
+      if(!smsLeft && !document.hidden){
+        showCopyFallback();
+        toast('문자 앱이 안 열리면 아래 [보낼 내용]을 길게 눌러 복사한 뒤 문자에 붙여 넣어 주세요', 4200);
+      }
+    }, 1400);
+  });
+  document.addEventListener('visibilitychange', function(){
+    if(document.hidden) smsLeft = true;
   });
   buildChips();
 
