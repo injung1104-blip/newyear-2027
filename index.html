@@ -24,6 +24,11 @@
    through <audio>, no external requests) starts by itself as soon as the page
    opens — if the browser blocks autoplay, it starts on the first tap or click
    anywhere — and the top 🔊/🔇 button turns it off and on (userMuted).
+   Sharing: the compose sheet builds a 1차 축약 link (?t=&f=&d=1~8 or ?t=&f=&m=;
+   old ?to=&from=&msg= links still open) and, when a copy/share button is pressed
+   in an outside browser, swaps it for a ~20–22자 short URL (is.gd, backup
+   clck.ru) with a 3.5s timeout; on any failure it silently falls back to the
+   1차 축약 link. Pickle's WebView blocks outside fetch → fallback.
    Palette: night indigo #0b1020 #141c36, rose silk #f3a6ab #e2757f,
    cream #fff7e8, gold #ffd98a, seal red #c9414b.
    Type: Hahmlet (serif, for the hanji card), Jua (friendly UI), Pretendard
@@ -574,6 +579,9 @@ body.opened .hint-pos{ display:none; }
   -webkit-tap-highlight-color:transparent; text-decoration:none;
 }
 .btn:active{ transform:scale(.97); }
+.btn:disabled{ cursor:default; opacity:.72; }
+.btn:disabled:active{ transform:none; }
+.btn.busy{ gap:6px; }
 .btn.primary{
   width:100%; margin-top:16px;
   font-family:Jua, Pretendard, sans-serif; font-weight:400; font-size:18px;
@@ -671,6 +679,20 @@ body.opened .hint-pos{ display:none; }
   font-size:14px; white-space:nowrap;
 }
 .sheet-note{ margin:10px 2px 0; font-size:12px; font-weight:600; line-height:1.5; color:#a07840; text-align:center; }
+.link-preview{
+  display:flex; align-items:flex-start; gap:8px; margin:10px 0 0; padding:10px 12px;
+  background:#fff8e6; border:1.5px dashed #d9a95a; border-radius:12px;
+  font-size:13px; line-height:1.5; color:var(--ink);
+}
+.link-preview[hidden]{ display:none; }
+.link-preview .lp-tag{
+  flex:0 0 auto; font-weight:800; font-size:12px; line-height:1.5; color:#7a4a22; background:#ffe7a6;
+  border-radius:999px; padding:1px 9px; white-space:nowrap;
+}
+.link-preview .lp-url{
+  flex:1 1 auto; min-width:0; font-weight:700; overflow-wrap:anywhere; word-break:break-all;
+  -webkit-user-select:text; user-select:text;
+}
 .copy-fallback{ margin-top:10px; }
 .copy-fallback[hidden]{ display:none; }
 .copy-fallback textarea{ min-height:96px; font-size:13px; line-height:1.6; font-family:Pretendard, sans-serif; background:#fff8e6; border-style:dashed; border-color:#d9a95a; -webkit-user-select:text; user-select:text; }
@@ -685,7 +707,7 @@ body.opened .hint-pos{ display:none; }
   border:1.5px solid rgba(255,214,140,.65);
   box-shadow:0 12px 28px rgba(2,6,18,.5);
   font-size:14px; font-weight:600; line-height:1.5; text-align:center;
-  word-break:keep-all; overflow-wrap:anywhere;
+  word-break:keep-all; overflow-wrap:anywhere; white-space:pre-line;
   opacity:0; pointer-events:none;
   transition:opacity .22s ease, transform .22s ease;
 }
@@ -900,7 +922,11 @@ body.opened .hint-pos{ display:none; }
       <button class="btn soft2" id="btnCopyLink" type="button">🔗 링크만 복사</button>
     </div>
   </div>
-  <p class="sheet-note">카톡으로 보내시려면 [💬 카톡·공유로 보내기]에서 카카오톡을 골라 주세요.</p>
+  <div class="link-preview" id="linkPreview" hidden>
+    <span class="lp-tag" id="linkPreviewTag">짧은 링크</span>
+    <span class="lp-url" id="linkPreviewUrl"></span>
+  </div>
+  <p class="sheet-note">카톡으로 보내시려면 [💬 카톡·공유로 보내기]에서 카카오톡을 골라 주세요.<br>복사하면 짧은 링크로 바꿔 드려요. (인터넷 연결이 없으면 기본 링크로 복사)</p>
   <div class="copy-fallback" id="copyFallback" hidden>
     <label for="shareTextOut">보낼 내용 <span class="cf-hint">길게 눌러 복사</span></label>
     <textarea id="shareTextOut" rows="4" readonly></textarea>
@@ -924,6 +950,10 @@ body.opened .hint-pos{ display:none; }
 
   /* ────────── public link base (GitHub Pages). 비어 있으면 현재 주소로 대신한다 ────────── */
   var PUBLIC_BASE = 'https://injung1104-blip.github.io/newyear-2027/';
+
+  /* ────────── 단축 URL 메모리 캐시 (renderCard→refreshShareOut 때도 바로 읽으므로 여기서 초기화) ────────── */
+  var SHORT_CACHE = {};      /* 1차 축약 긴 URL -> 단축 URL */
+  var SHORT_PENDING = {};    /* 같은 주소 동시 요청을 하나로 합침 */
 
   /* ────────── saved values (one key per thing the user changes) ────────── */
   var K = { to: 'ny2027_to', from: 'ny2027_from', msg: 'ny2027_msg', sound: 'ny2027_sound' };
@@ -949,9 +979,38 @@ body.opened .hint-pos{ display:none; }
     { key:'hope',   emoji:'🌅', label:'희망', text:'2027년, 어느 날 문득 새롭게 시작하고 싶은 마음이 솟아날 거예요. 그 용기와 설렘이 오래 반짝이길 바라요!' }
   ];
 
-  /* URL ?to=&from=&msg= — a card written for someone: shown as-is, never saved over the user's own values */
+  /* 덕담 번호 파라미터 d=1~8 (또는 키 d=health) ↔ 문장 */
+  function presetByParam(v){
+    if(v === null || v === undefined) return null;
+    var s = String(v).trim();
+    if(!s) return null;
+    if(/^\d+$/.test(s)){
+      var n = parseInt(s, 10);
+      return (n >= 1 && n <= PRESETS.length) ? PRESETS[n - 1].text : null;
+    }
+    for(var i = 0; i < PRESETS.length; i++){ if(PRESETS[i].key === s) return PRESETS[i].text; }
+    return null;
+  }
+  function presetNoForText(msg){
+    var t = String(msg == null ? '' : msg).trim();
+    for(var i = 0; i < PRESETS.length; i++){ if(PRESETS[i].text === t) return i + 1; }
+    return 0;
+  }
+  /* 공유 링크 파싱 — 새 짧은 형식(?t=&f=&d=1~8 또는 ?t=&f=&m=)과 예전 형식(?to=&from=&msg=) 모두 지원.
+     예전에 공유된 링크도 그대로 열린다. a card written for someone: shown as-is, never saved over the user's own values */
   var qp = new URLSearchParams(location.search);
-  var urlCard = { to: qp.get('to'), from: qp.get('from'), msg: qp.get('msg') };
+  var urlCard = {
+    to: firstText(qp.get('to'), qp.get('t')),
+    from: firstText(qp.get('from'), qp.get('f')),
+    msg: firstText(qp.get('msg'), qp.get('m'), presetByParam(qp.get('d')))
+  };
+  function firstText(){
+    for(var i = 0; i < arguments.length; i++){
+      var v = arguments[i];
+      if(v !== null && v !== undefined && String(v).trim() !== '') return String(v);
+    }
+    return null;
+  }
   function present(v){ return v !== null && v !== undefined && String(v).trim() !== ''; }
   var urlMode = present(urlCard.to) || present(urlCard.from) || present(urlCard.msg);
   var state = {
@@ -973,7 +1032,8 @@ body.opened .hint-pos{ display:none; }
       sheetTo = $('sheetTo'), sheetFrom = $('sheetFrom'), sheetMsg = $('sheetMsg'),
       charCount = $('charCount'), chipsEl = $('chips'),
       btnShare = $('btnShare'), btnSms = $('btnSms'), btnCopyAll = $('btnCopyAll'), btnCopyLink = $('btnCopyLink'),
-      copyFallback = $('copyFallback'), shareTextOut = $('shareTextOut');
+      copyFallback = $('copyFallback'), shareTextOut = $('shareTextOut'),
+      linkPreview = $('linkPreview'), linkPreviewTag = $('linkPreviewTag'), linkPreviewUrl = $('linkPreviewUrl');
 
   /* ────────── card values / render ────────── */
   function cardVals(){
@@ -1012,24 +1072,26 @@ body.opened .hint-pos{ display:none; }
     if(isWeb()) return location.origin + location.pathname;
     return '';
   }
+  /* 1차 축약 링크: 덕담이 프리셋 8종이면 문장 대신 d=1~8, 직접 쓴 문구는 m= (받는 분은 t=, 보내는 분은 f=) */
   function buildLink(){
     var v = cardVals();
-    return baseUrl() + '?to=' + encodeURIComponent(v.to) + '&from=' + encodeURIComponent(v.from) + '&msg=' + encodeURIComponent(v.msg);
+    var d = presetNoForText(v.msg);
+    return baseUrl() + '?t=' + encodeURIComponent(v.to) + '&f=' + encodeURIComponent(v.from) + (d ? '&d=' + d : '&m=' + encodeURIComponent(v.msg));
   }
-  function buildShareText(withLink){
+  function buildShareText(withLink, link){
     var v = cardVals();
     var text = '🐑 2027 정미년 복주머니가 도착했어요!\n\n' + v.to + '님, ' + v.msg + '\n\n— ' + v.from + ' 드림';
     if(withLink){
-      var link = buildLink();
-      if(link) text += '\n\n👉 복주머니 열어 보기\n' + link;
+      var l = (link !== undefined) ? link : bestLinkSync(buildLink());
+      if(l) text += '\n\n👉 복주머니 열어 보기\n' + l;
     }
     return text;
   }
-  function buildSmsBody(){
+  function buildSmsBody(link){
     var v = cardVals();
     var body = '[2027 정미년] ' + v.to + '님, 새해 복 많이 받으세요! 🐑 ' + v.from + '이 보낸 복주머니가 도착했어요.';
-    var link = buildLink();
-    if(link) body += ' ' + link;
+    var l = (link !== undefined) ? link : bestLinkSync(buildLink());
+    if(l) body += ' ' + l;
     return body;
   }
   function smsHref(body){
@@ -1041,9 +1103,9 @@ body.opened .hint-pos{ display:none; }
     if(copyFallback && shareTextOut && !copyFallback.hidden) shareTextOut.value = buildShareText(true);
     if(btnSms) btnSms.setAttribute('href', smsHref(buildSmsBody()));
   }
-  function showCopyFallback(){
+  function showCopyFallback(link){
     copyFallback.hidden = false;
-    shareTextOut.value = buildShareText(true);
+    shareTextOut.value = buildShareText(true, link);
     try{ shareTextOut.focus(); shareTextOut.select(); }catch(e){}
   }
   function legacyCopy(text){
@@ -1070,6 +1132,119 @@ body.opened .hint-pos{ display:none; }
   }
   var COPY_FAIL = '자동 복사가 안 돼요. 아래 보낼 내용을 길게 눌러 직접 복사해 주세요';
 
+  /* ────────── 단축 URL 자동 생성 (외부 브라우저 전용) ──────────
+     누르는 순간 짧은 링크를 만들어 준다. 실패·타임아웃(3.5초)·오프라인·file://·피클 WebView 외부 차단 같은
+     어떤 경우에도 조용히 1차 축약 링크로 폴백해서 복사/공유가 실패하지 않는다.
+     1) is.gd  — CORS 허용(*), 키 없음, 20자(https://is.gd/XXXXXX), 301로 원래 주소로 바로 이동 (1차 검증 채택)
+     2) clck.ru — 예비. CORS 허용(*), 22자, 원래 주소로 바로 리다이렉트 (아주 긴 주소는 400 → 실패로 보고 폴백)
+     TinyURL은 CORS 차단(ACAO=tinyurl.com), da.gd·v.gd는 새 링크 첫 방문에 경고 클릭을 요구해 제외. */
+  var SHORT_TIMEOUT_MS = 3500;
+  var SHORT_PROVIDERS = [
+    {
+      name: 'is.gd',
+      url: function(u){ return 'https://is.gd/create.php?format=json&url=' + encodeURIComponent(u); },
+      read: function(txt){
+        try{
+          var j = JSON.parse(txt);
+          return (j && typeof j.shorturl === 'string' && /^https:\/\/is\.gd\/[A-Za-z0-9]+$/.test(j.shorturl)) ? j.shorturl : '';
+        }catch(e){ return ''; }
+      }
+    },
+    {
+      name: 'clck.ru',
+      url: function(u){ return 'https://clck.ru/--?url=' + encodeURIComponent(u); },
+      read: function(txt){
+        var s = String(txt || '').trim();
+        return /^https:\/\/clck\.ru\/[A-Za-z0-9]+$/.test(s) ? s : '';
+      }
+    }
+  ];
+  function shortenerReachable(){
+    if(!isWeb()) return false;                       /* file:// 단일 HTML 등은 시도 없이 폴백 */
+    if(typeof navigator !== 'undefined' && navigator.onLine === false) return false;
+    return true;
+  }
+  function fetchShortOnce(provider, longUrl, ms){
+    return new Promise(function(resolve){
+      var done = false, ctrl = null, timer = null;
+      function finish(v){
+        if(done) return; done = true;
+        clearTimeout(timer);
+        if(ctrl){ try{ ctrl.abort(); }catch(e){} }
+        resolve(v || '');
+      }
+      try{ if(typeof AbortController === 'function') ctrl = new AbortController(); }catch(e){ ctrl = null; }
+      timer = setTimeout(function(){ finish(''); }, Math.max(60, ms));
+      try{
+        var opt = { method: 'GET', mode: 'cors', credentials: 'omit', cache: 'no-store' };
+        if(ctrl) opt.signal = ctrl.signal;
+        fetch(provider.url(longUrl), opt).then(function(res){
+          if(!res || !res.ok) return '';
+          return res.text();
+        }).then(function(txt){
+          finish(txt ? provider.read(txt) : '');
+        }).catch(function(){ finish(''); });
+      }catch(e){ finish(''); }
+    });
+  }
+  function requestShortUrl(longUrl){
+    var t0 = Date.now(), i = 0;
+    return new Promise(function(resolve){
+      (function next(){
+        if(i >= SHORT_PROVIDERS.length) return resolve('');
+        var left = SHORT_TIMEOUT_MS - (Date.now() - t0);
+        if(left < 80) return resolve('');
+        var hasNext = i < SHORT_PROVIDERS.length - 1;
+        var budget = hasNext ? Math.max(600, left - 1000) : left;   /* 예비 서비스 몫 1초 남겨 둠 */
+        var p = SHORT_PROVIDERS[i++];
+        fetchShortOnce(p, longUrl, budget).then(function(short){
+          if(short) resolve(short); else next();
+        });
+      })();
+    });
+  }
+  /* resolveShortLink(longUrl) → Promise<{ url, short }>
+     캐시 히트면 API 재호출 0, 실패하면 1차 축약 URL로 폴백 */
+  function resolveShortLink(longUrl){
+    if(!longUrl) return Promise.resolve({ url: '', short: false });
+    var hit = SHORT_CACHE[longUrl];
+    if(hit) return Promise.resolve({ url: hit, short: true });
+    if(!shortenerReachable()) return Promise.resolve({ url: longUrl, short: false });
+    if(SHORT_PENDING[longUrl]) return SHORT_PENDING[longUrl];
+    var job = requestShortUrl(longUrl).then(function(short){
+      delete SHORT_PENDING[longUrl];
+      if(short){ SHORT_CACHE[longUrl] = short; return { url: short, short: true }; }
+      return { url: longUrl, short: false };
+    });
+    SHORT_PENDING[longUrl] = job;
+    return job;
+  }
+  function bestLinkSync(longUrl){ return (longUrl && SHORT_CACHE && SHORT_CACHE[longUrl]) || longUrl || ''; }
+  var SHORT_BUSY = '짧은 링크 만드는 중…';
+  function setBtnBusy(btn, busy){
+    if(!btn) return;
+    if(busy){
+      if(!btn.dataset.idleHtml) btn.dataset.idleHtml = btn.innerHTML;
+      btn.disabled = true; btn.classList.add('busy');
+      btn.textContent = SHORT_BUSY;
+    } else {
+      btn.disabled = false; btn.classList.remove('busy');
+      if(btn.dataset.idleHtml){ btn.innerHTML = btn.dataset.idleHtml; delete btn.dataset.idleHtml; }
+    }
+  }
+  function showLinkPreview(r){
+    if(!linkPreview || !linkPreviewUrl || !r || !r.url) return;
+    linkPreviewTag.textContent = r.short ? '짧은 링크' : '기본 링크';
+    linkPreviewUrl.textContent = r.url;
+    linkPreview.hidden = false;
+    refreshShareOut();                                  /* 문자 링크·복사 폴백 상자도 방금 만든 짧은 링크로 */
+  }
+  function hideLinkPreview(){
+    if(!linkPreview) return;
+    linkPreview.hidden = true;
+    if(linkPreviewUrl) linkPreviewUrl.textContent = '';
+  }
+
   /* ────────── compose sheet ────────── */
   function buildChips(){
     PRESETS.forEach(function(p){
@@ -1078,7 +1253,7 @@ body.opened .hint-pos{ display:none; }
       b.textContent = p.emoji + ' ' + p.label;
       b.addEventListener('click', function(){
         sheetMsg.value = p.text; state.msg = p.text; persist(K.msg, state.msg);
-        syncSheetFromState(); renderCard(); countChars(); markChips();
+        syncSheetFromState(); renderCard(); countChars(); markChips(); hideLinkPreview();
       });
       chipsEl.appendChild(b);
     });
@@ -1099,6 +1274,7 @@ body.opened .hint-pos{ display:none; }
   function openSheet(){
     syncSheetFromState();
     copyFallback.hidden = true;
+    hideLinkPreview();
     sheetDim.hidden = false; sheet.hidden = false;
     void sheet.offsetWidth;
     sheetDim.classList.add('show'); sheet.classList.add('show');
@@ -1119,54 +1295,85 @@ body.opened .hint-pos{ display:none; }
     }
   });
   sheetTo.addEventListener('input', function(){
-    state.to = clamp(sheetTo.value, MAX.to); persist(K.to, state.to); renderCard();
+    state.to = clamp(sheetTo.value, MAX.to); persist(K.to, state.to); renderCard(); hideLinkPreview();
   });
   sheetFrom.addEventListener('input', function(){
-    state.from = clamp(sheetFrom.value, MAX.from); persist(K.from, state.from); renderCard();
+    state.from = clamp(sheetFrom.value, MAX.from); persist(K.from, state.from); renderCard(); hideLinkPreview();
   });
   sheetMsg.addEventListener('input', function(){
     state.msg = clamp(sheetMsg.value, MAX.msg); if(sheetMsg.value !== state.msg) sheetMsg.value = state.msg;
-    persist(K.msg, state.msg); renderCard(); countChars(); markChips();
+    persist(K.msg, state.msg); renderCard(); countChars(); markChips(); hideLinkPreview();
   });
 
-  /* 카톡·공유 시트 */
+  /* 카톡·공유 시트 — 누르는 순간 짧은 링크를 먼저 준비한다 (캐시에 있으면 기다림 없이 바로) */
   btnShare.addEventListener('click', function(){
     var v = cardVals();
-    var link = buildLink();
+    var longUrl = buildLink();
     var text = buildShareText(false);
-    function fallbackCopy(){
-      copyText(buildShareText(true)).then(function(ok){
-        if(ok){ toast('이 환경에서는 공유 창이 안 열려서 보낼 내용을 복사했어요! 카톡·문자에 붙여 넣어 보내세요', 4000); }
-        else { showCopyFallback(); toast(COPY_FAIL, 4200); }
+    function fallbackCopy(res){
+      var link = res ? res.url : '';
+      copyText(buildShareText(true, link)).then(function(ok){
+        if(ok){
+          if(res && res.short){ showLinkPreview(res); toast('이 환경에서는 공유 창이 안 열려서 보낼 내용을 복사했어요!\n' + res.url + '\n카톡·문자에 붙여 넣어 보내세요', 4400); }
+          else { toast('이 환경에서는 공유 창이 안 열려서 보낼 내용을 복사했어요! 카톡·문자에 붙여 넣어 보내세요', 4000); }
+        }
+        else { showCopyFallback(link); toast(COPY_FAIL, 4200); }
       });
     }
-    if(navigator.share){
-      try{
-        var payload = { title: '🐑 ' + v.from + '님이 보낸 2027 정미년 복주머니', text: text };
-        if(link) payload.url = link;
-        navigator.share(payload).then(function(){
-          toast('💌 잘 보내셨어요! 새해 복 많이 받으세요 🐑', 2600);
-        }, function(err){
-          if(err && err.name === 'AbortError') return;
-          fallbackCopy();
-        });
-      }catch(e){ fallbackCopy(); }
-    } else {
-      fallbackCopy();
+    function doShare(res){
+      var link = res ? res.url : '';
+      if(res && res.short) showLinkPreview(res);
+      if(navigator.share){
+        try{
+          var payload = { title: '🐑 ' + v.from + '님이 보낸 2027 정미년 복주머니', text: text };
+          if(link) payload.url = link;
+          navigator.share(payload).then(function(){
+            toast('💌 잘 보내셨어요! 새해 복 많이 받으세요 🐑', 2600);
+          }, function(err){
+            if(err && err.name === 'AbortError') return;
+            fallbackCopy(res);
+          });
+        }catch(e){ fallbackCopy(res); }
+      } else {
+        fallbackCopy(res);
+      }
     }
+    if(!longUrl){ doShare({ url: '', short: false }); return; }
+    var cached = SHORT_CACHE[longUrl];
+    if(cached){ doShare({ url: cached, short: true }); return; }   /* 캐시 히트: 사용자 제스처를 잃지 않도록 즉시 공유 */
+    setBtnBusy(btnShare, true);
+    resolveShortLink(longUrl).then(function(res){
+      setBtnBusy(btnShare, false);
+      doShare(res);
+    });
   });
   btnCopyAll.addEventListener('click', function(){
-    copyText(buildShareText(true)).then(function(ok){
-      if(ok){ toast('📋 링크와 덕담을 복사했어요! 카톡·문자에 붙여 넣어 보내세요', 3000); }
-      else { showCopyFallback(); toast(COPY_FAIL, 4200); }
+    var longUrl = buildLink();
+    setBtnBusy(btnCopyAll, true);
+    resolveShortLink(longUrl).then(function(res){
+      setBtnBusy(btnCopyAll, false);
+      copyText(buildShareText(true, res.url)).then(function(ok){
+        if(ok){
+          showLinkPreview(res);
+          toast(res.short ? '📋 링크와 덕담을 복사했어요!\n' + res.url : '📋 링크와 덕담을 복사했어요! 카톡·문자에 붙여 넣어 보내세요', res.short ? 3600 : 3000);
+        }
+        else { showCopyFallback(res.url); toast(COPY_FAIL, 4200); }
+      });
     });
   });
   btnCopyLink.addEventListener('click', function(){
-    var link = buildLink();
-    if(!link){ toast('지금은 링크를 만들 수 없어요. [📋 링크+덕담 복사]로 보내 보세요', 3200); return; }
-    copyText(link).then(function(ok){
-      if(ok){ toast('🔗 복주머니 링크를 복사했어요! 받는 분께 보내 보세요', 3000); }
-      else { showCopyFallback(); toast(COPY_FAIL, 4200); }
+    var longUrl = buildLink();
+    if(!longUrl){ toast('지금은 링크를 만들 수 없어요. [📋 링크+덕담 복사]로 보내 보세요', 3200); return; }
+    setBtnBusy(btnCopyLink, true);
+    resolveShortLink(longUrl).then(function(res){
+      setBtnBusy(btnCopyLink, false);
+      copyText(res.url).then(function(ok){
+        if(ok){
+          showLinkPreview(res);
+          toast(res.short ? '🔗 짧은 링크를 복사했어요!\n' + res.url : '🔗 복주머니 링크를 복사했어요! 받는 분께 보내 보세요', res.short ? 3600 : 3000);
+        }
+        else { showCopyFallback(res.url); toast(COPY_FAIL, 4200); }
+      });
     });
   });
   /* 문자 앱이 열리지 않는 환경(인앱 화면 등)에서는 잠시 뒤 보낼 내용을 직접 복사할 수 있게 보여 준다 */
