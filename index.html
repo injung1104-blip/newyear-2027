@@ -19,9 +19,11 @@
    (gift_box.png closed / gift_open.png open — original illustrations cut out
    with clean alpha; halo, rays, beam and glow live in CSS).
    Tap the pouch → it trembles, gold gathers → it blooms open in a fountain of
-   golden stars & fireworks → a warm hanji 새해 덕담 card rises with
+   golden stars & fireworks → a warm hanji 새해 덕담 card rises.
    "2027 정미년의 새벽" BGM (bgm.mp3 — Suno track made by the user, plays locally
-   through <audio>, no external requests).
+   through <audio>, no external requests) starts by itself as soon as the page
+   opens — if the browser blocks autoplay, it starts on the first tap or click
+   anywhere — and the top 🔊/🔇 button turns it off and on (userMuted).
    Palette: night indigo #0b1020 #141c36, rose silk #f3a6ab #e2757f,
    cream #fff7e8, gold #ffd98a, seal red #c9414b.
    Type: Hahmlet (serif, for the hanji card), Jua (friendly UI), Pretendard
@@ -1187,11 +1189,18 @@ body.opened .hint-pos{ display:none; }
 
   /* ────────── sound: "2027 정미년의 새벽" — Suno BGM (bgm.mp3, local file) ────────── */
   /* <audio id="bgm" loop preload="auto"> 하나로 재생한다. 외부 요청 없음.
-     · 복주머니를 여는 탭(사용자 제스처) 순간 play() → volume 0 → 0.65 로 1.2초 페이드인
-     · 닫거나 [음악 끄기] → 0.25~0.35초 페이드아웃 뒤 pause (닫을 땐 처음으로 되감기)
+     · 페이지가 열리면(스크립트 실행 끝 = DOMContentLoaded) 곧바로 bgm.play() 시도 → volume 0 → 0.65 로 1.2초 페이드인
+     · 브라우저 정책으로 자동 재생이 막히면(NotAllowedError 등) 조용히 userMuted = false 를 유지한 채
+       화면 어디든 첫 터치/클릭(pointerdown·touchstart·click) 순간 그 제스처 안에서 바로 재생을 시작한다
+       (복주머니를 열기 전 배경만 탭해도 재생). 실제로 재생이 시작되면 그 대기 리스너는 모두 해제
+     · 사용자가 상단 🔇 버튼(또는 카드 안 🎵 버튼)으로 음소거하면 userMuted = true 로 기억하고
+       localStorage ny2027_sound = 'off' 에 저장 → 이후 화면 터치·복주머니 탭·다시 열기로도 저절로 켜지지 않는다
+     · 복주머니 열기/닫기(다시 보기)는 음악을 끄지 않는다 — 소리는 언제나 버튼으로만 켜고 끈다
      · 상단 🔊 버튼과 카드 안 🎵 버튼은 같은 toggleSound() → 같은 <audio> 상태를 본다 */
   var bgm = $('bgm');
   var BGM_VOL = 0.65, BGM_FADE_IN = 1200, bgmFadeRaf = null, bgmBroken = !bgm || typeof bgm.play !== 'function';
+  var userMuted = !state.sound;                        /* 사용자가 직접 음소거를 눌렀는지 (ny2027_sound) */
+  var bgmUnlockBound = false, BG_UNLOCK_EVENTS = ['pointerdown', 'touchstart', 'click'];
 
   function bgmSetVolume(v){
     if(bgmBroken) return;
@@ -1217,10 +1226,29 @@ body.opened .hint-pos{ display:none; }
   }
   function bgmPlaying(){ return !bgmBroken && !bgm.paused && !bgm.ended; }
 
+  /* 자동 재생이 막혔을 때: 화면 어디든 첫 터치/클릭에서 재생 시작 (그 터치가 사용자 제스처가 된다) */
+  function bgmUnlockEventsOff(){
+    if(!bgmUnlockBound) return;
+    bgmUnlockBound = false;
+    for(var i = 0; i < BG_UNLOCK_EVENTS.length; i++) document.removeEventListener(BG_UNLOCK_EVENTS[i], bgmOnFirstGesture, true);
+  }
+  function bgmUnlockEventsOn(){
+    if(bgmUnlockBound || userMuted || bgmBroken) return;
+    bgmUnlockBound = true;
+    for(var i = 0; i < BG_UNLOCK_EVENTS.length; i++) document.addEventListener(BG_UNLOCK_EVENTS[i], bgmOnFirstGesture, { capture: true, passive: true });
+  }
+  function bgmOnFirstGesture(e){
+    if(userMuted || bgmPlaying()){ bgmUnlockEventsOff(); return; }
+    var t = e.target;
+    if(t && t.closest && t.closest('#soundBtn, #cardSoundBtn')){ bgmUnlockEventsOff(); return; } /* 음소거 버튼을 누른 거면 재생하지 않는다 */
+    startBgm();                                         /* 이 제스처 안에서 바로 재생 시도 (실패하면 다음 이벤트에서 다시) */
+  }
+
   function startBgm(){
-    if(bgmBroken || !state.sound) return;
+    if(bgmBroken || userMuted) return;
     if(bgmPlaying()){                                   /* 이미 재생 중이면 볼륨만 끌어올린다 */
       if(bgm.volume < BGM_VOL - 0.005) bgmFadeTo(BGM_VOL, 500);
+      bgmUnlockEventsOff();
       return;
     }
     bgmStopFade();
@@ -1228,8 +1256,16 @@ body.opened .hint-pos{ display:none; }
     var p = null;
     try{ p = bgm.play(); }catch(e){ p = null; }
     if(p && typeof p.then === 'function'){
-      p.then(function(){ bgmFadeTo(BGM_VOL, BGM_FADE_IN); }, function(){ /* 재생이 막히면 조용히 둔다 (다음 탭에서 다시 시도) */ });
+      p.then(function(){
+        bgmUnlockEventsOff();                           /* 실제로 재생 시작 → 첫 터치 대기 해제 */
+        bgmFadeTo(BGM_VOL, BGM_FADE_IN);
+      }, function(){
+        /* 자동 재생 차단(NotAllowedError 등) → 조용히 첫 터치/클릭을 기다린다 (userMuted 는 그대로 false) */
+        bgmSetVolume(BGM_VOL);
+        bgmUnlockEventsOn();
+      });
     } else {
+      bgmUnlockEventsOff();
       bgmFadeTo(BGM_VOL, BGM_FADE_IN);
     }
   }
@@ -1249,7 +1285,8 @@ body.opened .hint-pos{ display:none; }
     });
   }
   if(bgm){
-    bgm.addEventListener('error', function(){ bgmBroken = true; updateSoundUI(); });
+    bgm.addEventListener('error', function(){ bgmBroken = true; bgmUnlockEventsOff(); updateSoundUI(); });
+    bgm.addEventListener('playing', function(){ bgmUnlockEventsOff(); });
     bgmSetVolume(BGM_VOL);
   }
 
@@ -1268,17 +1305,22 @@ body.opened .hint-pos{ display:none; }
   }
   function toggleSound(){
     state.sound = !state.sound;
+    userMuted = !state.sound;
     save(K.sound, state.sound ? 'on' : 'off');
     updateSoundUI();
+    bgmUnlockEventsOff();
     if(state.sound){
-      if(isOpen) startBgm();                            /* 열린 카드에서만 BGM 재생 */
+      startBgm();                                       /* 이 클릭 자체가 사용자 제스처 → 지금 바로 재생 */
     } else {
-      pauseBgm(0.25, false);                            /* 끄면 멈춘 자리 기억 */
+      pauseBgm(0.25, false);                            /* 끄면 멈춘 자리 기억 — 이후 터치·복주머니 탭으로 다시 켜지지 않는다 */
     }
   }
   soundBtn.addEventListener('click', toggleSound);
   cardSoundBtn.addEventListener('click', toggleSound);
   updateSoundUI();
+
+  /* 페이지 로드 시 자동 재생 시도 — 브라우저가 막으면 위 첫 터치/클릭 대기로 넘어간다 */
+  startBgm();
 
   /* ────────── canvases: twinkling stars, ambient golden dust, fireworks ────────── */
   var starsCv = $('stars'), dustCv = $('dust'), fxCv = $('fx');
@@ -1677,7 +1719,7 @@ body.opened .hint-pos{ display:none; }
     clearTimeout(closeTimer);
     document.body.classList.remove('closing');
     window.scrollTo(0, 0);
-    if(state.sound) startBgm();                         /* 사용자 탭(제스처) 순간 바로 재생 → 1.2초 페이드인 */
+    if(!userMuted) startBgm();                          /* 복주머니 탭도 사용자 제스처 — 아직 재생 전이면 여기서 시작 (이미 재생 중이면 그대로) */
 
     var r = giftBtn.getBoundingClientRect();
     var ox = r.left + r.width / 2, oy = r.top + r.height * 0.36;
@@ -1737,7 +1779,7 @@ body.opened .hint-pos{ display:none; }
     if(!isOpen) return;
     isOpen = false;
     clearOpenTimers();
-    pauseBgm(0.35, true);                               /* 페이드아웃 후 멈추고 처음으로 되감기 */
+    /* 닫아도 BGM 은 계속 — 소리는 사용자가 버튼으로만 끄고 켠다 */
     document.body.classList.remove('opened', 'cam-push', 'p-anticipate', 'p-reveal', 'p-rise', 'p-ambient', 'closing');
     void document.body.offsetWidth;
     document.body.classList.add('closing');
@@ -1773,7 +1815,7 @@ body.opened .hint-pos{ display:none; }
 
   document.addEventListener('visibilitychange', function(){
     if(document.hidden){ if(bgmPlaying()) pauseBgm(0.1, false); }
-    else if(isOpen && state.sound && !bgmPlaying()) startBgm();
+    else if(!userMuted && !bgmPlaying()) startBgm();
   });
 
   window.addEventListener('resize', resizeAll);
