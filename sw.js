@@ -1,10 +1,10 @@
 /* 2027 정미년 복주머니 — Service Worker (오프라인 100% 동작)
    전략: 프리캐시(cache-first) + 백그라운드 갱신(stale-while-revalidate)
-   앱을 새로 올렸을 때는 아래 CACHE_VERSION을 v4, v5 …으로 올려 주세요. */
+   앱을 새로 올렸을 때는 아래 CACHE_VERSION을 v5, v6 …으로 올려 주세요. */
 'use strict';
 
 var CACHE_PREFIX = 'newyear-2027-';
-var CACHE_VERSION = 'v4';
+var CACHE_VERSION = 'v5';
 var CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 
 /* 배포 폴더 기준 상대 경로 — index·manifest·배경·복주머니·아이콘 전부 */
