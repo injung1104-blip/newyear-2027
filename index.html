@@ -445,6 +445,33 @@ body.opened .hero, body.closing .hero{ opacity:0; transform:translateX(-50%) tra
   margin:4px 0 0; font-size:13px; font-weight:500; line-height:1.5;
   color:rgba(255,247,232,.86); text-shadow:0 1px 8px rgba(4,8,22,.85);
 }
+.hero-msg-pos{
+  position:fixed; left:50%; transform:translateX(-50%); z-index:11;
+  width:min(360px, calc(100vw - 32px)); max-height:calc(27dvh);
+  pointer-events:auto; transition:opacity .38s ease, transform .38s ease;
+}
+.hero-msg-pos[hidden]{ display:none; }
+body.opened .hero-msg-pos, body.closing .hero-msg-pos{ opacity:0; pointer-events:none; transform:translateX(-50%) translateY(8px); }
+.hero-msg-card{
+  background:rgba(12,18,38,.72);
+  border:1px solid rgba(255,217,138,.44);
+  border-radius:18px;
+  padding:12px 15px 11px;
+  box-shadow:0 10px 26px rgba(4,8,22,.46);
+  -webkit-backdrop-filter:blur(8px); backdrop-filter:blur(8px);
+  max-height:calc(27dvh); overflow-y:auto;
+  text-align:center;
+}
+.hero-msg-text{
+  margin:0; font-family:Hahmlet, Pretendard, serif;
+  font-size:13.8px; line-height:1.62; color:var(--cream);
+  white-space:pre-wrap; overflow-wrap:anywhere; word-break:keep-all;
+}
+.hero-msg-from{
+  margin:7px 0 0; font-family:Nanum Pen, Hahmlet, Pretendard, sans-serif;
+  font-size:16.5px; line-height:1.2; color:var(--gold);
+  letter-spacing:-.01em;
+}
 
 .spacer{ flex:1 1 auto; }
 
@@ -830,6 +857,13 @@ body.opened .hint-pos{ display:none; }
   <button class="hint" id="hintBtn" type="button">복주머니 열기</button>
 </div>
 
+<aside class="hero-msg-pos" id="heroMsgPos" hidden aria-label="함께 도착한 새해 메시지">
+  <div class="hero-msg-card">
+    <p class="hero-msg-text" id="heroMsgText"></p>
+    <p class="hero-msg-from" id="heroMsgFrom"></p>
+  </div>
+</aside>
+
 <main class="overlay" id="overlay">
   <header class="topbar">
     <span class="brand">🐑 <em>2027 정미년</em> 복주머니</span>
@@ -1036,7 +1070,22 @@ body.opened .hint-pos{ display:none; }
       charCount = $('charCount'), chipsEl = $('chips'),
       btnShare = $('btnShare'), btnSms = $('btnSms'), btnCopyAll = $('btnCopyAll'), btnCopyLink = $('btnCopyLink'),
       copyFallback = $('copyFallback'), shareTextOut = $('shareTextOut'),
-      linkPreview = $('linkPreview'), linkPreviewTag = $('linkPreviewTag'), linkPreviewUrl = $('linkPreviewUrl');
+      linkPreview = $('linkPreview'), linkPreviewTag = $('linkPreviewTag'), linkPreviewUrl = $('linkPreviewUrl'),
+      heroMsgPos = $('heroMsgPos'), heroMsgText = $('heroMsgText'), heroMsgFrom = $('heroMsgFrom');
+
+  /* ────────── 호칭·서명 중복 방지 (예: '황인정 드림' → '황인정님이' / '황인정 드림', '교수님들' → '교수님들,') ────────── */
+  function cleanFromName(raw){
+    var s = String(raw || '').trim();
+    return s.replace(/\s*드림$/,'').trim() || DEF.from;
+  }
+  function formatToCall(raw){
+    var s = String(raw || '').trim() || DEF.to;
+    if(/(님|님들|여러분|분|께)$/.test(s)) return s;
+    return s + '님';
+  }
+  function formatFromSign(raw){
+    return cleanFromName(raw) + ' 드림';
+  }
 
   /* ────────── card values / render ────────── */
   function cardVals(){
@@ -1048,11 +1097,22 @@ body.opened .hint-pos{ display:none; }
   }
   function renderCard(){
     var v = cardVals();
+    var fromClean = cleanFromName(v.from);
     heroTo.textContent = v.to;
     toName.textContent = v.to;
-    fromEyebrow.textContent = v.from;
+    fromEyebrow.textContent = fromClean;
     letterText.textContent = v.msg;
-    fromSign.textContent = v.from;
+    fromSign.textContent = fromClean;
+    /* 공유 링크(?t=&f=&m=)로 열었을 때만 닫힌 복주머니 아래에 보낸 메시지를 함께 보여 준다.
+       기본 앱 실행 시에는 지금처럼 깔끔한 복주머니 첫 화면 유지 */
+    if(heroMsgPos && heroMsgText && heroMsgFrom){
+      var showPreviewMsg = urlMode && present(urlCard.msg);
+      heroMsgPos.hidden = !showPreviewMsg;
+      if(showPreviewMsg){
+        heroMsgText.textContent = v.msg;
+        heroMsgFrom.textContent = '— ' + formatFromSign(v.from);
+      }
+    }
     refreshShareOut();
   }
   renderCard();
@@ -1083,7 +1143,7 @@ body.opened .hint-pos{ display:none; }
   }
   function buildShareText(withLink, link){
     var v = cardVals();
-    var text = '🐑 2027 정미년 복주머니가 도착했어요!\n\n' + v.to + '님, ' + v.msg + '\n\n— ' + v.from + ' 드림';
+    var text = '🐑 2027 정미년 복주머니가 도착했어요!\n\n' + formatToCall(v.to) + ', ' + v.msg + '\n\n— ' + formatFromSign(v.from);
     if(withLink){
       var l = (link !== undefined) ? link : bestLinkSync(buildLink());
       if(l) text += '\n\n👉 복주머니 열어 보기\n' + l;
@@ -1092,7 +1152,7 @@ body.opened .hint-pos{ display:none; }
   }
   function buildSmsBody(link){
     var v = cardVals();
-    var body = '[2027 정미년] ' + v.to + '님, 새해 복 많이 받으세요! 🐑 ' + v.from + '이 보낸 복주머니가 도착했어요.';
+    var body = '[2027 정미년] ' + formatToCall(v.to) + ', 새해 복 많이 받으세요! 🐑 ' + cleanFromName(v.from) + '님이 보낸 복주머니가 도착했어요.';
     var l = (link !== undefined) ? link : bestLinkSync(buildLink());
     if(l) body += ' ' + l;
     return body;
@@ -1328,7 +1388,7 @@ body.opened .hint-pos{ display:none; }
       if(res && res.short) showLinkPreview(res);
       if(navigator.share){
         try{
-          var payload = { title: '🐑 ' + v.from + '님이 보낸 2027 정미년 복주머니', text: text };
+          var payload = { title: '🐑 ' + cleanFromName(v.from) + '님이 보낸 2027 정미년 복주머니', text: text };
           if(link) payload.url = link;
           navigator.share(payload).then(function(){
             toast('💌 잘 보내셨어요! 새해 복 많이 받으세요 🐑', 2600);
@@ -1630,6 +1690,11 @@ body.opened .hint-pos{ display:none; }
     var r = giftBtn.getBoundingClientRect();
     var top = Math.min(VH - 84, r.bottom + 2);
     hintPos.style.top = Math.max(0, top) + 'px';
+    if(heroMsgPos && !heroMsgPos.hidden){
+      var hr = hintBtn.getBoundingClientRect();
+      var msgTop = Math.min(VH - 120, Math.max(top + 58, hr.bottom + 12));
+      heroMsgPos.style.top = msgTop + 'px';
+    }
   }
   /* ── 캔버스 지우기: 언제나 '물리 픽셀 전체'를 단위 변환(1:1) 상태에서 지운다 ──
      clearRect는 현재 변환(translate/rotate/scale)과 클립의 영향을 받는다. 파티클을 그리다
